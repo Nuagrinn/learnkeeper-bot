@@ -213,6 +213,8 @@ function card(n) {
       el("br"),
       document.createTextNode("Вне оценки учебного прогресса"),
     );
+  } else if (container && !c.total) {
+    label.append(el("b", "", "Нет учебных тем"));
   } else if (container) {
     metrics.append(donut(c.seen, c.total));
     label.append(
@@ -322,7 +324,11 @@ function render() {
     if (node?.focus_url && c.total)
       head.append(link("Выбрать фокусом", node.focus_url, "quiet"));
   }
-  if (node?.learning_mode !== "reference") hero.append(metrics);
+  if (
+    node?.learning_mode !== "reference" &&
+    (c.total || (node && !isContainer(node)))
+  )
+    hero.append(metrics);
   if (!node && state.recent?.length) {
     const recent = byId.get(state.recent[0]);
     copy.append(

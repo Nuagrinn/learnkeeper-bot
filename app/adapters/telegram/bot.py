@@ -819,7 +819,12 @@ async def _map_start(update,context,token):
             data = await asyncio.to_thread(svc.state)
             current = next((n for n in data['nodes'] if n['source_id']==cycle['topic_id'] and not n['archived']),None)
             if not current:
-                raise ValueError('Тема исключена из программы. Её история доступна в архиве карты.')
+                keyboard = cycle_ui.cycle_keyboard(cycle,services.learning_cycles)
+                allowed = ('lc:pause:','lc:close:','lc:history:','lc:dispute:')
+                rows = [[b for b in row if b.callback_data and b.callback_data.startswith(allowed)] for row in keyboard.inline_keyboard]
+                rows = [row for row in rows if row]
+                await cycle_ui.reply(update,'Тема исключена из программы. Можно посмотреть историю, отложить или закрыть работу без подтверждения навыка.\n\n'+cycle_ui.cycle_text(cycle,services.learning_cycles),InlineKeyboardMarkup(rows))
+                return
             await cycle_ui.show_cycle(update,context,value)
             return
         if kind!='mapt':
@@ -6264,6 +6269,11 @@ async def notify_due_reviews(context: ContextTypes.DEFAULT_TYPE) -> None:
     owner_id = _owner_id(context)
     tasks = services.review_tasks.due_for_notification(now=datetime.now(), limit=10)
     cycles = services.learning_cycles.due_for_notification() if cycle_ui.enabled(context) else []
+    if getattr(getattr(services,'settings',None),'learning_map_enabled',False):
+        available = await asyncio.to_thread(services.catalog_registry.available_topic_ids)
+        if available is not None:
+            tasks = [task for task in tasks if task.topic_id in available]
+            cycles = [cycle for cycle in cycles if cycle['topic_id'] in available]
     grouped = {}
     for task in tasks:
         grouped.setdefault(task.topic_id, {"tasks": [], "cycles": []})["tasks"].append(task)

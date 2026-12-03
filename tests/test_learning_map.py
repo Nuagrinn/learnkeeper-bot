@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import asyncio
 import hashlib
 import hmac
 import json
@@ -14,6 +15,7 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock,patch
 from urllib.parse import urlencode
 
 from app.adapters.web.auth import validate_init_data,AuthError,Sessions
@@ -26,7 +28,7 @@ from app.core.repo import RepoTopic
 from app.features.learning_map.evidence import criterion_rows
 from app.features.learning_map.service import LearningMapService,start_token
 from app.features.learning_map.criteria import bind
-from app.adapters.telegram.bot import _section_tree,_section_token,_section_selection
+from app.adapters.telegram.bot import _section_tree,_section_token,_section_selection,_map_start
 
 NOW = datetime(2026,12,3,12,tzinfo=timezone.utc)
 TABLE = '| # | Тема | Материал | Статус |\n|---|---|---|---|\n'
@@ -94,6 +96,33 @@ class MapFixture(unittest.TestCase):
             (self.repo/'ROOT.md').write_text(content,encoding='utf-8')
             self.assertFalse(self.registry.refresh()); data=self.service.state()
             self.assertEqual(before,data['catalog_revision']);self.assertTrue(data['sync_error'])
+
+    def test_explicit_empty_and_notification_scope(self):
+        self.assertEqual({'b01'},self.registry.available_topic_ids())
+        (self.repo/'ROOT.md').write_text('# Материалы\n<!-- lk:empty-catalog -->\n',encoding='utf-8')
+        self.assertTrue(self.registry.refresh())
+        self.assertEqual(set(),self.registry.available_topic_ids())
+        self.assertEqual(0,self.service.state()['summary']['total'])
+
+    def test_archived_cycle_link_offers_management_without_generation(self):
+        self.cycle_attempt()
+        self.catalog(rows='');self.registry.refresh()
+        with self.db.session() as conn:
+            cycle=dict(conn.execute("SELECT * FROM learning_cycles WHERE id='cycle1'").fetchone())
+        cycle['plan']={}
+        svc=SimpleNamespace(get=lambda value:cycle)
+        services=SimpleNamespace(db=self.db,learning_cycles=svc,settings=SimpleNamespace(learning_map_enabled=True,tg_user_id=42,learning_map_bot_username='bot'))
+        svc.enabled=True
+        data={'services':services}
+        context=SimpleNamespace(application=SimpleNamespace(bot_data=data),bot_data=data,user_data={})
+        update=SimpleNamespace(effective_message=SimpleNamespace(reply_text=AsyncMock()))
+        with patch('app.adapters.telegram.bot._sync_materials_repo',new=AsyncMock()):
+            asyncio.run(_map_start(update,context,start_token('mapc','cycle1')))
+        kwargs=update.effective_message.reply_text.call_args.kwargs
+        callbacks=[b.callback_data for row in kwargs['reply_markup'].inline_keyboard for b in row]
+        self.assertTrue(any(c.startswith('lc:close:') for c in callbacks))
+        self.assertTrue(any(c.startswith('lc:history:') for c in callbacks))
+        self.assertFalse(any(c.startswith(('lc:plan:','lc:step:','lc:restart:')) for c in callbacks))
 
     def test_book_reference_and_empty_blocks(self):
         (self.repo/'index.md').write_text('# Book\n| Topic id | Глава | Материал | Статус |\n|---|---|---|---|\n| DDIA01 | One | [m](material.md) | Готово |\n',encoding='utf-8')

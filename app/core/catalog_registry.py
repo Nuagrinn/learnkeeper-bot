@@ -46,6 +46,14 @@ class CatalogRegistry:
         with self.db.session() as conn:
             conn.execute("INSERT INTO learning_map_state VALUES ('sync_error',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (value,))
 
+    def available_topic_ids(self):
+        """None before first publication; otherwise the explicit training scope."""
+        with self.db.session() as conn:
+            if not conn.execute("SELECT 1 FROM learning_map_state WHERE key='active_revision'").fetchone():
+                return None
+            nodes = [json.loads(r[0]) for r in conn.execute('SELECT node_json FROM catalog_node_registry WHERE active=1')]
+        return {n['source_id'] for n in nodes if n.get('learning_unit') and n.get('trainable') and n.get('status')=='ready'}
+
     def publish(self, graph, commit=""):
         now = datetime.now(timezone.utc).isoformat()
         revision = graph["revision"]
