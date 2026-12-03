@@ -27,6 +27,10 @@ echo "Restarting $SERVICE..."
 if command -v systemctl >/dev/null 2>&1; then
   sudo systemctl restart "$SERVICE"
   sudo systemctl --no-pager --lines=40 status "$SERVICE"
+  if systemctl is-enabled --quiet learnkeeper-map.service; then
+    sudo systemctl restart learnkeeper-map.service
+    sudo systemctl --no-pager --lines=15 status learnkeeper-map.service
+  fi
 else
   echo "systemctl not found; start the bot manually." >&2
 fi

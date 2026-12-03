@@ -94,6 +94,9 @@ class Settings:
     open_question_agent_timeout_seconds: int
     learning_cycles_enabled: bool = False
     learning_cycle_verify_delay_hours: int = 48
+    learning_map_enabled: bool = False
+    learning_map_url: str = ""
+    learning_map_bot_username: str = "learn_keeper_bot"
 
 
 def load_settings(db_path: str | None = None, repo_path: str | None = None) -> Settings:
@@ -443,6 +446,9 @@ def load_settings(db_path: str | None = None, repo_path: str | None = None) -> S
         open_question_agent_timeout_seconds=open_question_agent_timeout_seconds,
         learning_cycles_enabled=_env_bool(os.getenv("LEARNING_CYCLES_ENABLED") or env_file.get("LEARNING_CYCLES_ENABLED", "false")),
         learning_cycle_verify_delay_hours=cycle_delay,
+        learning_map_enabled=_env_bool(os.getenv("LEARNING_MAP_ENABLED") or env_file.get("LEARNING_MAP_ENABLED", "false")),
+        learning_map_url=os.getenv("LEARNING_MAP_URL") or env_file.get("LEARNING_MAP_URL", ""),
+        learning_map_bot_username=os.getenv("LEARNING_MAP_BOT_USERNAME") or env_file.get("LEARNING_MAP_BOT_USERNAME", "learn_keeper_bot"),
     )
 
 

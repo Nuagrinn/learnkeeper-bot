@@ -29,6 +29,7 @@ class CatalogNode:
     catalog_path: str = ""
     trainable: bool = True
     source: str = ""
+    block_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,15 @@ class CatalogLoader:
 
         return CatalogSnapshot(_dedupe_nodes(nodes))
 
+    def load_map(self) -> dict:
+        """Strict, complete graph over the same catalog sources.
+
+        Unlike best-effort training discovery, a partial read must never retire
+        nodes in the persisted graph. No markdown fallback enters this scope.
+        """
+        from app.core.catalog_graph import load_graph
+        return load_graph(self.repo_path)
+
 
 class JsonCatalogSource:
     def __init__(self, repo_path: Path):
@@ -75,7 +85,7 @@ class JsonCatalogSource:
             log.warning("Could not parse topics.json in lk-prep", exc_info=True)
             return []
 
-        items = raw.get("topics", raw if isinstance(raw, list) else [])
+        items = raw if isinstance(raw, list) else raw.get("topics", [])
         nodes: list[CatalogNode] = []
         for index, item in enumerate(items, start=1):
             if not isinstance(item, dict):
@@ -127,12 +137,19 @@ class RootMarkdownCatalogSource:
 
         nodes: list[CatalogNode] = []
         current_section = ""
+        current_block_id = ""
         section_order: dict[str, int] = {}
         for line in lines:
             heading = _section_heading(line)
             if heading:
                 current_section = heading
+                current_block_id = ""
                 section_order.setdefault(current_section, 0)
+                continue
+
+            marker = re.fullmatch(r"<!--\s*lk:block-id=([a-z0-9][a-z0-9_-]{0,47})(?:\s+mode=(?:study|reference))?\s*-->", line.strip())
+            if marker:
+                current_block_id = marker[1]
                 continue
 
             cells = _table_cells(line)
@@ -162,6 +179,7 @@ class RootMarkdownCatalogSource:
                     catalog_path=_catalog_path(breadcrumb),
                     trainable=_is_trainable(kind=kind, source_paths=normalized_links),
                     source="root",
+                    block_id=current_block_id,
                 )
             )
         return nodes
@@ -181,9 +199,16 @@ class NestedIndexCatalogSource:
 
     def load(self) -> list[CatalogNode]:
         nodes: list[CatalogNode] = []
-        for parent in self.parents:
+        queue, seen = list(self.parents), set()
+        while queue:
+            parent = queue.pop(0)
             for index_path in _index_paths(parent.source_paths):
-                nodes.extend(self._load_index(parent, index_path))
+                if index_path in seen:
+                    continue
+                seen.add(index_path)
+                children = self._load_index(parent, index_path)
+                nodes.extend(children)
+                queue.extend(children)
         return nodes
 
     def _load_index(self, parent: CatalogNode, index_path: str) -> list[CatalogNode]:
@@ -260,13 +285,14 @@ class NestedIndexCatalogSource:
             material_fingerprint=_material_fingerprint(self.repo_path, links),
             tags=[_topic_group(node_id), parent.id, parent.kind],
             source_paths=links,
-            kind=_child_kind(parent),
+            kind="index" if _index_paths(links) else _child_kind(parent),
             parent_id=parent.id,
             parent_title=parent.title,
             breadcrumb=breadcrumb,
             catalog_path=_catalog_path(breadcrumb),
-            trainable=_is_trainable(kind=_child_kind(parent), source_paths=links),
+            trainable=_is_trainable(kind="index" if _index_paths(links) else _child_kind(parent), source_paths=links),
             source="nested",
+            block_id=parent.block_id,
         )
 
 
@@ -398,6 +424,8 @@ def _normalize(value: str) -> str:
 
 
 def _normalize_header(value: str) -> str:
+    if value.strip()=='#':
+        return '#'
     return _normalize(_strip_markdown(value))
 
 

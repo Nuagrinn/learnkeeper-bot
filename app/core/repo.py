@@ -70,6 +70,7 @@ class RepoTopic:
     catalog_path: str = ""
     trainable: bool = True
     score: int = 0
+    block_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -508,6 +509,7 @@ def _topic_from_catalog_node(node: CatalogNode) -> RepoTopic:
         kind=node.kind,
         parent_id=node.parent_id,
         parent_title=node.parent_title,
+        block_id=node.block_id,
         breadcrumb=list(node.breadcrumb),
         catalog_path=node.catalog_path,
         trainable=node.trainable,

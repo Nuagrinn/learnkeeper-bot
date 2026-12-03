@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import contextlib
 import html
 import logging
@@ -18,6 +20,8 @@ from telegram import (
     LinkPreviewOptions,
     ReplyKeyboardMarkup,
     Update,
+    WebAppInfo,
+    MenuButtonWebApp,
 )
 from telegram.constants import ParseMode
 from telegram.error import BadRequest
@@ -82,6 +86,8 @@ from app.features.open_questions.service import OpenQuestionService
 from app.features.learning_cycles.agent import LearningCycleAgent
 from app.features.learning_cycles.service import LearningCycleService
 from app.adapters.telegram import learning_cycles as cycle_ui
+from app.core.catalog_registry import CatalogRegistry
+from app.features.learning_map.service import LearningMapService
 from app.features.quiz.factory import build_quiz_generator
 from app.features.quiz.generator import CODE_FILE_EXTENSIONS, MATERIAL_CHAR_LIMIT, QuizGenerationError
 from app.features.quiz.models import QuizQuestion, QuizSession
@@ -220,6 +226,7 @@ BTN_OPEN_QUESTION_ANSWERED = "✅ Проверенные ответы"
 BTN_SCHEDULE = "🗓 Расписание"
 BTN_DUE = "⏰ Пора повторять"
 BTN_HELP = "❔ Помощь"
+BTN_LEARNING_MAP = "🗺 Карта обучения"
 LEGACY_MENU_BUTTONS = {
     "Темы",
     "Добавить повтор",
@@ -282,6 +289,7 @@ MENU_BUTTONS = {
     BTN_SCHEDULE,
     BTN_DUE,
     BTN_HELP,
+    BTN_LEARNING_MAP,
 } | LEGACY_MENU_BUTTONS
 
 
@@ -300,6 +308,9 @@ class AppServices:
         self.db = Database(settings.db_path)
         self.db.migrate()
         self.repo = RepoService(settings.lk_prep_path)
+        self.catalog_registry = CatalogRegistry(self.db, settings.lk_prep_path)
+        if settings.learning_map_enabled:
+            self.catalog_registry.refresh()
         self.llm_usage = LlmUsageService(
             self.db,
             price_config=LlmUsagePriceConfig(
@@ -409,6 +420,8 @@ async def _sync_materials_repo(
         result.status,
         detail,
     )
+    if getattr(settings, 'learning_map_enabled', False):
+        await asyncio.to_thread(services.catalog_registry.refresh)
     return result
 
 
@@ -573,7 +586,7 @@ def _main_keyboard() -> ReplyKeyboardMarkup:
             [BTN_TOPICS, BTN_READ_MATERIAL],
             [BTN_REVIEW_MENU, BTN_TEST_MENU],
             [BTN_IDEAS_MENU, BTN_SETTINGS_MENU],
-            [BTN_HELP],
+            [BTN_LEARNING_MAP, BTN_HELP],
         ],
         resize_keyboard=True,
         is_persistent=True,
@@ -728,6 +741,9 @@ async def _reject_non_owner(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _reject_non_owner(update, context):
         return
+    if context.args and (context.args[0]=='map' or context.args[0].startswith(('mapt_','mapc_','mapf_'))):
+        await _map_start(update,context,context.args[0])
+        return
     await _answer_long(
         update,
         "<b>LearnKeeper на связи</b>\n\n"
@@ -743,6 +759,85 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "<code>/instant_quiz</code>, <code>/topic_add</code>, <code>/topic_ideas</code>, "
         "<code>/schedule</code>, <code>/due</code>.",
     )
+
+
+async def learning_map(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if await _reject_non_owner(update,context):
+        return
+    services = _services(context)
+    if not services.settings.learning_map_enabled or not services.settings.learning_map_url:
+        await _answer_long(update,'Карта обучения пока не включена.')
+        return
+    cycle_ui.clear_focus(context)
+    await _sync_materials_repo(context,'learning-map')
+    await asyncio.to_thread(services.catalog_registry.refresh)
+    await _answer_long(update,'<b>Карта обучения</b>\n\nРазделы, история попыток, текущий фокус и следующие шаги. '
+        'Карта откроется внутри Telegram; из темы можно вернуться к занятию.',
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('Открыть карту',web_app=WebAppInfo(services.settings.learning_map_url))]]))
+
+
+async def refresh_learning_map(context):
+    services = _services(context)
+    await _sync_materials_repo(context,'learning-map-background')
+    await asyncio.to_thread(services.catalog_registry.refresh)
+    if not context.bot_data.get('learning_map_menu_set') and services.settings.learning_map_url:
+        try:
+            await context.bot.set_chat_menu_button(chat_id=services.settings.tg_user_id,
+                menu_button=MenuButtonWebApp(text='Карта обучения',web_app=WebAppInfo(services.settings.learning_map_url)))
+            context.bot_data['learning_map_menu_set'] = True
+        except Exception:
+            log.exception('Could not set learning map menu button')
+
+
+async def _map_start(update,context,token):
+    services = _services(context)
+    if token=='map':
+        await learning_map(update,context)
+        return
+    if not services.settings.learning_map_enabled:
+        await _answer_long(update,'Карта обучения пока не включена.')
+        return
+    cycle_ui.clear_focus(context)
+    try:
+        if len(token)>64:
+            raise ValueError('Некорректная ссылка')
+        kind,encoded = token.split('_',1)
+        value = base64.b64decode(encoded+'='*(-len(encoded)%4),altchars=b'-_',validate=True).decode()
+        await _sync_materials_repo(context,'learning-map-return')
+        svc = LearningMapService(services.db.path,services.settings.tg_user_id,services.settings.learning_map_bot_username)
+        if kind=='mapf':
+            title = await asyncio.to_thread(svc.set_focus,services.db,value)
+            if not title:
+                await _answer_long(update,'Фокус снят. История обучения сохранена.')
+                return
+            await _answer_long(update,'Фокус сохранён: <b>'+html.escape(title)+'</b>.\nСостав тем зафиксирован; новые темы не будут незаметно расширять эту цель.')
+            return
+        if kind=='mapc':
+            if not cycle_ui.enabled(context):
+                raise ValueError('Проработка сейчас отключена.')
+            cycle = services.learning_cycles.get(value)
+            data = await asyncio.to_thread(svc.state)
+            current = next((n for n in data['nodes'] if n['source_id']==cycle['topic_id'] and not n['archived']),None)
+            if not current:
+                raise ValueError('Тема исключена из программы. Её история доступна в архиве карты.')
+            await cycle_ui.show_cycle(update,context,value)
+            return
+        if kind!='mapt':
+            raise ValueError('Неизвестный переход')
+        data = await asyncio.to_thread(svc.state,'entry:'+value)
+        node_id = data['detail']['node_id']
+        node = next(n for n in data['nodes'] if n['id']==node_id)
+        if node['archived'] or not node.get('trainable'):
+            raise ValueError('Тема недоступна для занятия; история сохранена в карте.')
+        topic = services.repo.get_topic(node['source_id'])
+        if not topic or topic.status!='ready':
+            raise ValueError('Материал ещё не готов. Можно выбрать другую тему в карте.')
+        buttons = [[InlineKeyboardButton(label,callback_data=prefix+topic.id)] for label,prefix in (
+            ('Читать материал',READ_MATERIAL_TOPIC_PREFIX),('Пройти тест',INSTANT_TOPIC_PREFIX),
+            ('Объяснить тему',EXPLAIN_CHECK_TOPIC_PREFIX),('Открытый вопрос',OPEN_QUESTION_TOPIC_PREFIX))]
+        await _answer_long(update,'<b>'+html.escape(topic.title)+'</b>\n\nВыбери следующий шаг.',reply_markup=InlineKeyboardMarkup(buttons))
+    except (ValueError,KeyError,UnicodeError,StopIteration) as exc:
+        await _answer_long(update,html.escape(str(exc))+'\nОткрой актуальную карту командой /map.')
 
 
 async def topics(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1486,14 +1581,23 @@ class _SectionNode:
     label: str
     topics: list = field(default_factory=list)
     children: dict[str, "_SectionNode"] = field(default_factory=dict)
+    identity: str = ""
 
 
 def _section_tree(grouped: dict[str, list]) -> _SectionNode:
     root = _SectionNode("")
     for section, topics in grouped.items():
         node = root
-        for part in _section_parts(section):
+        parts = _section_parts(section)
+        for depth, part in enumerate(parts):
             node = node.children.setdefault(part, _SectionNode(part))
+            topic = topics[0] if topics else None
+            if depth==0 and getattr(topic,'block_id',''):
+                node.identity = 'block:'+topic.block_id
+            elif depth==len(parts)-1 and getattr(topic,'parent_id',''):
+                node.identity = 'entry:'+topic.parent_id
+            elif not node.identity:
+                node.identity = 'legacy:'+'/'.join(parts[:depth+1])
         node.topics.extend(topics)
     return root
 
@@ -1526,6 +1630,10 @@ def _section_path(raw_path: str) -> tuple[int, ...] | None:
 
 def _section_path_data(path: tuple[int, ...]) -> str:
     return ".".join(str(index) for index in path)
+
+
+def _section_token(node: _SectionNode) -> str:
+    return 'g'+hashlib.sha256(node.identity.encode()).hexdigest()[:20]
 
 
 def _section_child_path(path: tuple[int, ...], child_index: int) -> tuple[int, ...]:
@@ -1612,7 +1720,7 @@ def _section_tree_keyboard(
             [
                 InlineKeyboardButton(
                     _button_label(_section_button_label(child)),
-                    callback_data=f"{callback_prefix}{_section_path_data(child_path)}",
+                    callback_data=f"{callback_prefix}{_section_token(child)}",
                 )
             ]
         )
@@ -1625,7 +1733,7 @@ def _section_tree_keyboard(
                     callback_data=(
                         root_callback
                         if not parent
-                        else f"{callback_prefix}{_section_path_data(parent)}"
+                        else f"{callback_prefix}{_section_token(_section_node_at(root,parent))}"
                     ),
                 )
             ]
@@ -1657,14 +1765,20 @@ def _section_selection(
     grouped: dict[str, list],
     raw_path: str,
 ) -> tuple[_SectionNode, tuple[int, ...]] | None:
-    path = _section_path(raw_path)
-    if path is None:
-        return None
     root = _section_tree(grouped)
-    node = _section_node_at(root, path)
-    if node is None:
+    if not raw_path:
+        return root, ()
+    # Old positional callbacks are intentionally invalidated: after a reorder
+    # they could otherwise silently select a completely different block.
+    if not raw_path.startswith('g'):
         return None
-    return node, path
+    stack = [(root,())]
+    while stack:
+        node,path = stack.pop()
+        if _section_token(node)==raw_path:
+            return node,path
+        stack.extend((child,(*path,i)) for i,child in enumerate(node.children.values()))
+    return None
 
 
 def _topic_blocks_text(grouped: dict[str, list], *, path: tuple[int, ...] = ()) -> str:
@@ -6001,6 +6115,9 @@ async def menu_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     text = update.message.text.strip()
+    if text == BTN_LEARNING_MAP:
+        await learning_map(update,context)
+        return
     target_cycle = context.user_data.get("awaiting_cycle_target")
     if target_cycle and text not in MENU_BUTTONS:
         await cycle_ui.receive_target(update, context, target_cycle, text)
@@ -6331,6 +6448,7 @@ def build_application(settings: Settings, services: AppServices) -> Application:
     app = Application.builder().token(settings.telegram_bot_token).build()
     app.bot_data["services"] = services
     app.bot_data["owner_id"] = settings.tg_user_id
+    app.add_handler(CommandHandler('map', learning_map))
     app.add_handler(CallbackQueryHandler(cycle_ui.clear_target_on_navigation, pattern=r"^(?!lc:)"), group=-1)
     app.add_handler(CallbackQueryHandler(cycle_ui.callback, pattern=r"^lc:"))
 
@@ -6457,6 +6575,8 @@ def build_application(settings: Settings, services: AppServices) -> Application:
             "JobQueue is unavailable. Install python-telegram-bot[job-queue] to enable due notifications."
         )
     else:
+        if settings.learning_map_enabled:
+            app.job_queue.run_repeating(refresh_learning_map, interval=300, first=2, name='learning-map-catalog')
         app.job_queue.run_repeating(
             notify_due_reviews,
             interval=settings.review_tick_seconds,

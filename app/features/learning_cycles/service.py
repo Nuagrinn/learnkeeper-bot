@@ -190,9 +190,13 @@ class LearningCycleService:
         try:
             self.open_questions._sync_repo()
             material = self._materials(cycle["topic_id"])
+            from app.features.learning_map.criteria import definitions, bind
+            catalog_criteria = definitions(self.db,cycle['topic_id'])
             plan = validate_plan(self.agent.plan({"topic_title": cycle["topic_title"], "source": cycle["source"],
                                                   "target_request": cycle["source"].get("target_request", ""),
+                                                  "catalog_criteria": catalog_criteria,
                                                   "material": material}), cycle["source"], material)
+            plan = bind(plan,catalog_criteria)
             paths = {c["source_ref"] for c in plan["criteria"]}
             material = [m for m in material if m["source_path"] in paths]
             with self.db.session() as conn:

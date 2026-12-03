@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>Карта обучения · LearnKeeper</title>
+    <link rel="stylesheet" href="/learning-map/style.css" />
+    <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+    <script src="/learning-map/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#">lk<span>LearnKeeper</span></a
+      ><span class="private">Личная карта</span
+      ><button id="refresh" class="quiet" title="Обновить данные">
+        ↻ Обновить
+      </button>
+    </header>
+    <main>
+      <div id="loading" class="empty" role="status">
+        Собираю картину обучения…
+      </div>
+      <section id="login" class="empty" hidden>
+        <span class="eyebrow">Вход через Telegram</span>
+        <h1>Твоя история остаётся личной</h1>
+        <p id="login-message">Открой «Карту обучения» в LearnKeeper.</p>
+        <a class="primary" href="https://t.me/learn_keeper_bot?start=map"
+          >Открыть бота</a
+        >
+      </section>
+      <div id="app" hidden>
+        <nav id="breadcrumbs" aria-label="Путь в каталоге"></nav>
+        <div id="notice" class="notice" hidden></div>
+        <section id="hero"></section>
+        <section id="focus" hidden></section>
+        <div id="toolbar" class="toolbar">
+          <label class="search"
+            ><span>⌕</span
+            ><input
+              id="search"
+              type="search"
+              placeholder="Найти тему или раздел"
+              aria-label="Поиск по всей карте" /></label
+          ><button id="archive" class="quiet">Архив</button>
+        </div>
+        <section id="graph-area" aria-label="Карта раздела">
+          <div id="parent-node"></div>
+          <div class="graph">
+            <svg id="connections" aria-hidden="true"></svg>
+            <div id="branches"></div>
+          </div>
+          <div id="pagination"></div>
+        </section>
+        <section id="recommendations"></section>
+        <section id="detail" hidden></section>
+        <details class="rules">
+          <summary>Что означают показатели</summary>
+          <p>
+            <b>Охват</b> — темы хотя бы с одной сохранённой попыткой / учебные
+            темы программы. Готовность материала и освоение навыка — разные
+            показатели.
+          </p>
+          <p>
+            <b>Повторная ошибка</b> — не менее двух ошибок по одному критерию в
+            разных заданиях после последнего успеха без подсказки.
+            <b>Устойчивое затруднение</b> — минимум три таких ошибки, хотя бы в
+            два разных дня. Это рабочие сигналы для выбора занятия.
+          </p>
+          <p>
+            <b>Самостоятельная проверка</b> — отложенная попытка цикла без
+            использованной подсказки. Она подтверждает проверяемые критерии, а
+            не всю тему. Для старых тестов и объяснений использование помощи
+            неизвестно.
+          </p>
+          <p>
+            Критерии разных циклов объединяются только по явной версии каталога.
+            Похожие формулировки автоматически не склеиваются. Неопределённая
+            или оспоренная оценка не считается ошибкой. Процент теста —
+            результат конкретного теста.
+          </p>
+        </details>
+        <footer id="freshness"></footer>
+      </div>
+    </main>
+  </body>
+</html>

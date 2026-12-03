@@ -10,6 +10,7 @@ from app.adapters.telegram.bot import (
     _section_tree_keyboard,
     _section_tree_text,
     _section_topics,
+    _section_token,
     _topic_block_keyboard,
     _with_repo_sync_warning,
 )
@@ -75,7 +76,7 @@ class TopicMenuCatalogTest(unittest.TestCase):
         self.assertIn("Книги", root.children)
         self.assertIn("DDIA", root.children["Книги"].children)
 
-        selection = _section_selection(grouped, "0.0")
+        selection = _section_selection(grouped, _section_token(root.children['Книги'].children['DDIA']))
         assert selection is not None
         node, _path = selection
         self.assertEqual(["ddia03"], [topic.id for topic in _section_topics(node)])
@@ -104,7 +105,8 @@ class TopicMenuCatalogTest(unittest.TestCase):
         callbacks = [row[0].callback_data for row in keyboard.inline_keyboard]
 
         self.assertIn("DDIA (1/1)", labels)
-        self.assertIn(f"{TOPIC_BLOCK_PREFIX}0.0", callbacks)
+        self.assertIsNotNone(_section_selection(grouped,callbacks[0].removeprefix(TOPIC_BLOCK_PREFIX)))
+        self.assertIsNone(_section_selection(grouped,'0.0'))
 
     def test_book_container_text_counts_books(self) -> None:
         grouped = _all_topics_by_section(_Services())

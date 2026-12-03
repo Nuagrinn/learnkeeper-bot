@@ -1,0 +1,27 @@
+[Unit]
+Description=LearnKeeper private learning map
+After=network.target learnkeeper.service
+
+[Service]
+Type=simple
+User=learnkeeper
+Group=learnkeeper
+WorkingDirectory=/opt/learnkeeper/learnkeeper-bot
+EnvironmentFile=/opt/learnkeeper/learnkeeper-bot/.env
+Environment=LEARNING_MAP_SOCKET=/run/learnkeeper-map/http.sock
+ExecStart=/opt/learnkeeper/learnkeeper-bot/.venv/bin/python -m app.adapters.web.server
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=learnkeeper-map
+RuntimeDirectoryMode=0750
+BindPaths=/opt/obsidian-livesync/caddy-config/learning-map:/run/learnkeeper-map
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/learnkeeper-map
+RestrictAddressFamilies=AF_UNIX
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target
