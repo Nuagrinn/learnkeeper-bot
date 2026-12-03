@@ -293,12 +293,26 @@ DAILY_QUIZ_TIMEZONE=Europe/Moscow
 CODING_REPS_TIME=19:30
 ```
 
-### Markdown material MTProto probe
+### Reading material in Telegram
 
-Telegram Bot API `sendDocument` may upload `.md` files without preserving
-`text/markdown` MIME metadata, and Telegram iOS can then open the file as plain
-text instead of its native markdown reader. To test the alternative MTProto
-upload path, create an app at <https://my.telegram.org> and add:
+«📖 Читать материал» sends the selected topic's readable source files as fresh
+Bot API document uploads, instead of GitHub links. Markdown uses exact
+`text/markdown` MIME and a UTF-8 BOM in the upload copy, preserving the original
+bytes and line endings. Repository files are not changed. The native Telegram
+Markdown reader was confirmed in a live check on 2026-12-03 after the earlier
+MIME issue; the returned document now retains `text/markdown`.
+
+Each material is sent separately; practice source-code files are excluded.
+Missing files are reported. An uncertain upload is not retried automatically,
+because Telegram might already have delivered it. Opening a material does not
+record a successful learning attempt. `MATERIALS_GITHUB_BASE_URL` is retained
+for configuration compatibility but is no longer used by this reading flow.
+
+### Legacy MTProto diagnostic probe
+
+The unused alternative MTProto probe remains available for manual diagnostics.
+The normal reading flow does not need MTProto settings. To use the probe,
+create an app at <https://my.telegram.org> and add:
 
 ```env
 TELEGRAM_API_ID=123456
@@ -313,9 +327,7 @@ Then send one material file through MTProto:
 ```
 
 The command uses the bot token, sends the first `.md` source for the topic, and
-prints the MIME stored on the returned Telegram document. If Telegram iOS renders
-that message as a rich markdown document, the same sender can replace the
-current "Читать материал" document path.
+prints the MIME stored on the returned Telegram document.
 
 Coding-reps reminders reuse `DAILY_QUIZ_TIMEZONE` for their own send time
 (`CODING_REPS_TIME`). Both are off by default; enable in

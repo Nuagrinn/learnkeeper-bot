@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import codecs
 import hashlib
 import contextlib
 import html
@@ -17,14 +18,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
-    LinkPreviewOptions,
+    InputFile,
     ReplyKeyboardMarkup,
     Update,
     WebAppInfo,
     MenuButtonWebApp,
 )
 from telegram.constants import ParseMode
-from telegram.error import BadRequest
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -1983,19 +1984,25 @@ def _read_material_topic_keyboard(topics: list) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def _material_github_url(base_url: str, source_path: str) -> str:
-    return f"{base_url}/{source_path.lstrip('/')}"
-
-
-def _read_material_links_text(topic_title: str, links: list[tuple[str, str]]) -> str:
-    lines = [f"<b>{html.escape(topic_title, quote=False)}</b>", ""]
-    for label, url in links:
-        lines.append(f'📄 <a href="{html.escape(url)}">{html.escape(label, quote=False)}</a>')
-    lines.append("")
-    lines.append(
-        "Открой ссылку в Telegram — материал отрендерится прямо во встроенном браузере."
-    )
-    return "\n".join(lines)
+def _read_material_input_file(repo: RepoService, topic_id: str, source_path: str) -> InputFile | None:
+    raw = repo.read_material_bytes(source_path)
+    if raw is None:
+        return None
+    source = Path(source_path.replace("\\", "/"))
+    markdown = source.suffix.lower() in {".md", ".markdown"}
+    if markdown:
+        # Preserve the source bytes; add a BOM only to the upload copy so the
+        # Telegram reader detects Cyrillic as UTF-8. MIME must stay exact.
+        try:
+            raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return None
+        if not raw.startswith(codecs.BOM_UTF8):
+            raw = codecs.BOM_UTF8 + raw
+    document = InputFile(raw, filename=f"{topic_id}-{source.name}")
+    if markdown:
+        document.mimetype = "text/markdown"
+    return document
 
 
 def _explain_check_prompt_text(topic_title: str) -> str:
@@ -5336,34 +5343,60 @@ async def read_material_topic_callback(update: Update, context: ContextTypes.DEF
     await query.answer()
     services = _services(context)
     topic_id = (query.data or "").removeprefix(READ_MATERIAL_TOPIC_PREFIX).strip().lower()
+    sync_result = await _sync_materials_repo(context, "read-material-topic")
     topic = services.repo.get_topic(topic_id)
     if not topic:
         await query.edit_message_text("Тема не найдена. Нажми «Читать материал» еще раз.")
         return
 
-    await _sync_materials_repo(context, "read-material-topic")
-    materials = services.repo.get_topic_materials(topic)
     readable_paths = [
-        material.source_path
-        for material in materials.files
-        if Path(material.source_path).suffix.lower() not in CODE_FILE_EXTENSIONS
+        source_path
+        for source_path in dict.fromkeys(topic.source_paths)
+        if Path(source_path).suffix.lower() not in CODE_FILE_EXTENSIONS
     ]
-    if not readable_paths:
-        await query.edit_message_text(f"Читаемые материалы для темы «{topic.title}» не найдены.")
-        return
-
-    links = [
-        (
-            Path(source_path).name,
-            _material_github_url(services.settings.materials_github_base_url, source_path),
-        )
+    documents = [
+        (source_path, _read_material_input_file(services.repo, topic.id, source_path))
         for source_path in readable_paths
     ]
-    log.info("Read material requested topic_id=%s files=%d", topic.id, len(links))
+    available = [(path, document) for path, document in documents if document is not None]
+    if not available:
+        await query.edit_message_text(f"Читаемые материалы для темы «{topic.title}» не найдены.")
+        return
+    navigation = InlineKeyboardMarkup([
+        [InlineKeyboardButton("К блокам", callback_data=READ_MATERIAL_BLOCKS)],
+    ])
+    await query.edit_message_text("Отправляю материал…")
+    log.info("Read material requested topic_id=%s files=%d", topic.id, len(available))
+    sent = 0
+    try:
+        for source_path, document in available:
+            await context.bot.send_document(
+                chat_id=owner_id,
+                document=document,
+                caption=topic.title[:450],
+                parse_mode=None,
+                disable_content_type_detection=True,
+                read_timeout=60,
+                write_timeout=60,
+            )
+            sent += 1
+    except TelegramError as exc:
+        # A timeout can mean the upload succeeded; do not resend automatically.
+        log.warning("Material delivery interrupted topic_id=%s sent=%d error=%s",
+                    topic.id, sent, type(exc).__name__)
+        await query.edit_message_text(
+            "Не удалось подтвердить отправку всех файлов. Проверь вложения в чате; "
+            "если материала нет, выбери тему ещё раз.",
+            reply_markup=navigation,
+        )
+        return
+    text = "Материал отправлен. Открой файл в чате, чтобы читать его в Telegram."
+    if len(available) < len(documents):
+        text += "\nЧасть файлов темы недоступна для чтения."
     await query.edit_message_text(
-        _read_material_links_text(topic.title, links),
+        _with_repo_sync_warning(text, sync_result),
         parse_mode=ParseMode.HTML,
-        link_preview_options=LinkPreviewOptions(is_disabled=True),
+        reply_markup=navigation,
     )
 
 

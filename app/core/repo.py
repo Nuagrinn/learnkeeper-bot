@@ -315,6 +315,22 @@ class RepoService:
         content, metadata = _extract_material_metadata(raw_content)
         return TopicMaterial(source_path=source_path, content=content, metadata=metadata)
 
+    def read_material_bytes(self, source_path: str) -> bytes | None:
+        """Read an attachment without changing newlines or following paths outside the repo."""
+        if not self.repo_path:
+            return None
+        try:
+            root = self.repo_path.resolve()
+            relative = Path(source_path.replace("\\", "/"))
+            if relative.is_absolute():
+                return None
+            path = (root / relative).resolve()
+            if not path.is_relative_to(root) or not path.is_file():
+                return None
+            return path.read_bytes()
+        except (OSError, ValueError):
+            return None
+
     def list_topics(self) -> list[RepoTopic]:
         if not self.is_available():
             return []

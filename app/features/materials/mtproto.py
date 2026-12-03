@@ -6,19 +6,11 @@ from pathlib import Path
 from typing import Any
 
 
-# TODO: Parked experiment, not wired into the bot (no import from bot.py or
-# app/adapters). Investigated whether MTProto could force text/markdown MIME
-# on uploaded documents where Bot API sendDocument could not (Telegram
-# silently drops mime_type to None for Bot API uploads regardless of what is
-# requested). Blocked on setting up a working TELEGRAM_API_ID/API_HASH app at
-# my.telegram.org for this bot. The "read material" feature now sends GitHub
-# links instead (see read_material_topic_callback in
-# app/adapters/telegram/bot.py), which sidesteps the MIME problem entirely
-# and made this probe unnecessary for now. Either finish wiring this in if a
-# document-upload-based approach is needed again later, or delete
-# app/features/materials/, tests/test_material_mtproto.py, the
-# material-mtproto-probe CLI command, the telethon dependency, and the
-# TELEGRAM_API_ID/API_HASH/MTPROTO_SESSION settings.
+# Legacy diagnostic experiment, not wired into the bot's reading flow.
+# Bot API uploads previously lost text/markdown MIME. A live recheck on
+# 2026-12-03 preserved it, so normal reading now uses Bot API send_document
+# with exact MIME and a UTF-8 BOM. This CLI-only alternative is kept for
+# diagnostics and is not required for reading material in Telegram.
 log = logging.getLogger(__name__)
 
 
@@ -37,9 +29,8 @@ class SentMaterialDocument:
 class MaterialMtprotoSender:
     """Send material documents through MTProto instead of Bot API sendDocument.
 
-    Telegram Bot API currently does not preserve text/markdown MIME metadata for
-    uploaded .md files. MTProto lets us pass the document MIME explicitly, which
-    is the bit Telegram iOS appears to need for its native markdown viewer.
+    An optional diagnostic for the former Bot API MIME issue. The normal
+    reading flow uses Bot API uploads; this sender requires separate credentials.
     """
 
     def __init__(
