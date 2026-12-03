@@ -126,13 +126,15 @@ class LearningMapService:
                 as_of=now.isoformat(),published_at=state.get('published_at',rev['created_at']),
                 sync_error=state.get('sync_error',''),diff=parsed(state.get('diff'),{}),
                 summary=aggregate(units('')),nodes=[],focus=None,bot_url='https://t.me/'+self.bot_username,
-                lineage=graph['metadata'].get('lineage',[]),aliases=graph['metadata']['aliases'])
+                lineage=graph['metadata'].get('lineage',[]),aliases=graph['metadata']['aliases'],
+                report_url=self.link('mapr','all'))
             result['recent'] = [n['id'] for n in sorted(nodes.values(),key=lambda n:timestamp(profiles[n['id']]['last_at']),reverse=True)
                                 if n.get('learning_unit') and not n['archived'] and profiles[n['id']]['last_at']][:5]
             for node in nodes.values():
                 p = profiles[node['id']]
                 result['nodes'].append({**node,'metrics':{k:v for k,v in p.items() if k not in ('history','criteria','cycles')},
-                    'coverage':aggregate(units(node['id'])), 'focus_url':self.link('mapf',node['id']) if not node['archived'] else ''})
+                    'coverage':aggregate(units(node['id'])), 'focus_url':self.link('mapf',node['id']) if not node['archived'] else '',
+                    'report_url':self.link('mapr',node['id']) if not node['archived'] else ''})
             focus = conn.execute('SELECT * FROM learning_map_focus WHERE owner_id=?',(self.owner_id,)).fetchone()
             if focus:
                 scope = {'entry:'+canonical(k[6:]) if k.startswith('entry:') else k for k in json.loads(focus['scope_json'])}

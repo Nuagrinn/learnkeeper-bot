@@ -299,6 +299,8 @@ function render() {
   );
   head.append(copy);
   hero.append(head);
+  const reportUrl = node ? node.report_url : state.report_url;
+  if (reportUrl) head.append(link("Отчёт в боте ↗", reportUrl, "quiet"));
   const c = node?.coverage || state.summary,
     metrics = el("div", "stats");
   if (node && !isContainer(node)) {

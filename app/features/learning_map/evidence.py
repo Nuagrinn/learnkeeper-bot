@@ -22,6 +22,21 @@ def timestamp(value):
         return datetime.min.replace(tzinfo=timezone.utc)
 
 
+def observation_time(value):
+    """Legacy quiz/explanation timestamps were written in the bot's Moscow TZ.
+
+    Cycle timestamps already carry UTC offsets. Do not shift legacy calendar days
+    by treating their naive local timestamps as UTC.
+    """
+    try:
+        result = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if result.tzinfo is None:
+            result = result.replace(tzinfo=ZoneInfo('Europe/Moscow'))
+        return result.astimezone(timezone.utc)
+    except (ValueError, TypeError, AttributeError):
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+
 def normalize(conn, aliases):
     """One observation per actual attempt, never one per derived report."""
     events = defaultdict(list)
@@ -38,6 +53,7 @@ def normalize(conn, aliases):
 
     def add(topic, event):
         event['original_topic_id'] = topic
+        event['date'] = observation_time(event['date']).isoformat()
         events[canonical(topic)].append(event)
 
     for r in conn.execute("SELECT * FROM quiz_sessions WHERE status='finished' AND finished_at IS NOT NULL AND generator_provider!='fake'"):

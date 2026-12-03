@@ -88,6 +88,9 @@ from app.features.learning_cycles.service import LearningCycleService
 from app.adapters.telegram import learning_cycles as cycle_ui
 from app.core.catalog_registry import CatalogRegistry
 from app.features.learning_map.service import LearningMapService
+from app.features.progress_reports.agent import ProgressReportAgent
+from app.features.progress_reports.service import ProgressReportService
+from app.adapters.telegram import progress_reports as report_ui
 from app.features.quiz.factory import build_quiz_generator
 from app.features.quiz.generator import CODE_FILE_EXTENSIONS, MATERIAL_CHAR_LIMIT, QuizGenerationError
 from app.features.quiz.models import QuizQuestion, QuizSession
@@ -290,6 +293,7 @@ MENU_BUTTONS = {
     BTN_DUE,
     BTN_HELP,
     BTN_LEARNING_MAP,
+    report_ui.BUTTON,
 } | LEGACY_MENU_BUTTONS
 
 
@@ -359,6 +363,9 @@ class AppServices:
             enabled=settings.learning_cycles_enabled, delay_hours=settings.learning_cycle_verify_delay_hours,
             timezone_name=settings.daily_quiz_timezone, notify_hour=settings.daily_quiz_hour,
             notify_minute=settings.daily_quiz_minute,
+        )
+        self.progress_reports = ProgressReportService(
+            self.db, ProgressReportAgent(self.open_questions.agent), settings.tg_user_id,
         )
         self.speech = build_speech_to_text(settings)
         self.voice_dir = settings.voice_dir
@@ -586,7 +593,8 @@ def _main_keyboard() -> ReplyKeyboardMarkup:
             [BTN_TOPICS, BTN_READ_MATERIAL],
             [BTN_REVIEW_MENU, BTN_TEST_MENU],
             [BTN_IDEAS_MENU, BTN_SETTINGS_MENU],
-            [BTN_LEARNING_MAP, BTN_HELP],
+            [BTN_LEARNING_MAP, report_ui.BUTTON],
+            [BTN_HELP],
         ],
         resize_keyboard=True,
         is_persistent=True,
@@ -741,7 +749,7 @@ async def _reject_non_owner(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _reject_non_owner(update, context):
         return
-    if context.args and (context.args[0]=='map' or context.args[0].startswith(('mapt_','mapc_','mapf_'))):
+    if context.args and (context.args[0]=='map' or context.args[0].startswith(('mapt_','mapc_','mapf_','mapr_'))):
         await _map_start(update,context,context.args[0])
         return
     await _answer_long(
@@ -754,10 +762,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"<b>{BTN_TEST_MENU}</b> - тесты, открытые вопросы и ежедневные тренировки\n"
         f"<b>{BTN_IDEAS_MENU}</b> - идеи тем, отчеты по ошибкам и сохраненные разборы\n"
         f"<b>{BTN_SETTINGS_MENU}</b> - переключатели и статистика LLM\n\n"
+        f"<b>{report_ui.BUTTON}</b> - краткий разбор результатов и следующих шагов\n\n"
         "Slash-команды тоже работают, если они удобнее: "
         "<code>/topics</code>, <code>/review_add</code>, "
         "<code>/instant_quiz</code>, <code>/topic_add</code>, <code>/topic_ideas</code>, "
-        "<code>/schedule</code>, <code>/due</code>.",
+        "<code>/schedule</code>, <code>/due</code>, <code>/progress_report</code>.",
     )
 
 
@@ -803,6 +812,9 @@ async def _map_start(update,context,token):
             raise ValueError('Некорректная ссылка')
         kind,encoded = token.split('_',1)
         value = base64.b64decode(encoded+'='*(-len(encoded)%4),altchars=b'-_',validate=True).decode()
+        if kind=='mapr':
+            await report_ui.command(update,context,scope=value)
+            return
         await _sync_materials_repo(context,'learning-map-return')
         svc = LearningMapService(services.db.path,services.settings.tg_user_id,services.settings.learning_map_bot_username)
         if kind=='mapf':
@@ -6120,6 +6132,9 @@ async def menu_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     text = update.message.text.strip()
+    if text == report_ui.BUTTON:
+        await report_ui.command(update,context)
+        return
     if text == BTN_LEARNING_MAP:
         await learning_map(update,context)
         return
@@ -6459,6 +6474,8 @@ def build_application(settings: Settings, services: AppServices) -> Application:
     app.bot_data["services"] = services
     app.bot_data["owner_id"] = settings.tg_user_id
     app.add_handler(CommandHandler('map', learning_map))
+    app.add_handler(CommandHandler('progress_report', report_ui.command))
+    app.add_handler(CallbackQueryHandler(report_ui.callback, pattern=r'^pr:'))
     app.add_handler(CallbackQueryHandler(cycle_ui.clear_target_on_navigation, pattern=r"^(?!lc:)"), group=-1)
     app.add_handler(CallbackQueryHandler(cycle_ui.callback, pattern=r"^lc:"))
 
