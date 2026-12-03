@@ -262,6 +262,14 @@ function render() {
     id = "entry:" + key;
   }
   const node = byId.get(id);
+  const back = $("back");
+  back.hidden = !node;
+  const parent = byId.get(node?.parent_id);
+  back.title =
+    parent && !parent.archived
+      ? "Вернуться: " + parent.title
+      : "Ко всей программе";
+  back.onclick = () => navigate(parent && !parent.archived ? parent.id : "");
   breadcrumbs(node);
   $("archive").setAttribute("aria-pressed", String(archive));
   $("notice").hidden = !state.sync_error;
@@ -300,7 +308,7 @@ function render() {
   head.append(copy);
   hero.append(head);
   const reportUrl = node ? node.report_url : state.report_url;
-  if (reportUrl) head.append(link("Отчёт в боте ↗", reportUrl, "quiet"));
+  const actions = el("div", "actions hero-actions");
   const c = node?.coverage || state.summary,
     metrics = el("div", "stats");
   if (node && !isContainer(node)) {
@@ -311,11 +319,9 @@ function render() {
       stat(p.verified, "самостоятельных проверок"),
       stat(p.due, "повторов и проверок наступило"),
     );
-    const actions = el("div", "actions");
     if (p.url) actions.append(link("Заняться темой в боте ↗", p.url));
     if (node.focus_url && node.learning_unit)
       actions.append(link("Выбрать фокусом", node.focus_url, "quiet"));
-    head.append(actions);
   } else {
     metrics.append(
       stat(`${c.seen} / ${c.total}`, "тем с попытками · охват программы"),
@@ -324,8 +330,10 @@ function render() {
       stat(`${c.ready} / ${c.total}`, "тем с готовым материалом"),
     );
     if (node?.focus_url && c.total)
-      head.append(link("Выбрать фокусом", node.focus_url, "quiet"));
+      actions.append(link("Выбрать фокусом", node.focus_url, "quiet"));
   }
+  if (reportUrl) actions.append(link("Отчёт в боте ↗", reportUrl, "quiet"));
+  if (actions.childElementCount) head.append(actions);
   if (
     node?.learning_mode !== "reference" &&
     (c.total || (node && !isContainer(node)))
