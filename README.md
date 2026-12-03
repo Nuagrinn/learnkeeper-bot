@@ -61,6 +61,14 @@ mistake review backlog and a first VPS deployment kit.
 - Telegram commands for owner-only `/topics`, `/review_add`, `/topic_add`,
   `/schedule`, `/due`.
 
+## Targeted learning cycles
+
+Saved explanation, open-answer and quiz-mistake reports can lead to a focused
+practice cycle and a delayed independent check. Text/voice drafts survive restart;
+hints and administrative closure do not certify a skill. Enable explicitly with
+`LEARNING_CYCLES_ENABLED=true` after validation. See [configuration, behavior and
+release notes](docs/learning-cycles.md).
+
 ## Local Usage
 
 Run commands from this directory:

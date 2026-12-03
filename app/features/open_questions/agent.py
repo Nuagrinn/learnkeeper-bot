@@ -261,6 +261,29 @@ class ClaudeCliOpenQuestionAgent:
         self._run_command = run_command or subprocess.run
         self.usage_recorder = usage_recorder or NoopLlmUsageRecorder()
 
+    def structured_call(self, *, system_prompt, user_prompt, schema, feature,
+                        prompt_version, request_label) -> dict[str, Any]:
+        stdout, usage, duration = self._run_json_call(
+            system_prompt=system_prompt, user_prompt=user_prompt, schema=schema,
+            feature=feature, prompt_version=prompt_version,
+            request_label=request_label, metadata={},
+        )
+        try:
+            result = _extract_payload(stdout, expected=tuple(schema["required"]))
+        except Exception as exc:
+            self._record_usage(
+                feature=feature, prompt_version=prompt_version, request_label=request_label,
+                input_chars=len(system_prompt) + len(user_prompt), output_chars=len(stdout),
+                duration_sec=duration, success=False, error=str(exc), reported_usage=usage,
+            )
+            raise
+        self._record_usage(
+            feature=feature, prompt_version=prompt_version, request_label=request_label,
+            input_chars=len(system_prompt) + len(user_prompt), output_chars=len(stdout),
+            duration_sec=duration, success=True, reported_usage=usage,
+        )
+        return result
+
     def generate(self, request: OpenQuestionGenerationInput) -> GeneratedOpenQuestion:
         system_prompt = _generation_system_prompt()
         user_prompt = _generation_user_prompt(request)
@@ -622,6 +645,8 @@ def _extract_payload(stdout: str, *, expected: tuple[str, ...]) -> dict[str, Any
 
 
 def _unwrap_payload(raw: dict[str, Any], *, expected: tuple[str, ...]) -> dict[str, Any]:
+    if isinstance(raw.get("structured_output"), dict):
+        return _unwrap_payload(raw["structured_output"], expected=expected)
     if all(key in raw for key in expected):
         return raw
     if "summary" in raw and ("score_percent" in raw or "score" in raw):

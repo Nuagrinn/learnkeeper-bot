@@ -79,6 +79,9 @@ from app.features.open_questions.agent import OpenQuestionAgentError
 from app.features.open_questions.factory import build_open_question_agent
 from app.features.open_questions.models import OpenQuestion, OpenQuestionAttempt
 from app.features.open_questions.service import OpenQuestionService
+from app.features.learning_cycles.agent import LearningCycleAgent
+from app.features.learning_cycles.service import LearningCycleService
+from app.adapters.telegram import learning_cycles as cycle_ui
 from app.features.quiz.factory import build_quiz_generator
 from app.features.quiz.generator import CODE_FILE_EXTENSIONS, MATERIAL_CHAR_LIMIT, QuizGenerationError
 from app.features.quiz.models import QuizQuestion, QuizSession
@@ -339,6 +342,12 @@ class AppServices:
             git_remote=settings.repo_git_remote,
             git_branch=settings.repo_git_branch,
             pull_timeout_seconds=settings.repo_pull_timeout_seconds,
+        )
+        self.learning_cycles = LearningCycleService(
+            self.db, self.repo, self.open_questions, LearningCycleAgent(self.open_questions.agent),
+            enabled=settings.learning_cycles_enabled, delay_hours=settings.learning_cycle_verify_delay_hours,
+            timezone_name=settings.daily_quiz_timezone, notify_hour=settings.daily_quiz_hour,
+            notify_minute=settings.daily_quiz_minute,
         )
         self.speech = build_speech_to_text(settings)
         self.voice_dir = settings.voice_dir
@@ -926,7 +935,7 @@ async def _show_ideas_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         update,
         "🗂 Проработка",
         "Inbox идей, отчеты после ошибок, открытые вопросы и сохраненные объяснения.",
-        _ideas_menu_keyboard(),
+        _ideas_menu_keyboard(cycles_enabled=cycle_ui.enabled(context)),
     )
 
 
@@ -991,9 +1000,10 @@ def _tests_menu_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def _ideas_menu_keyboard() -> InlineKeyboardMarkup:
+def _ideas_menu_keyboard(*, cycles_enabled: bool = False) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
+            *([[InlineKeyboardButton("Проработка пробелов", callback_data="lc:list")]] if cycles_enabled else []),
             [InlineKeyboardButton(BTN_STUDY_TOPICS, callback_data=MENU_STUDY_TOPICS)],
             [InlineKeyboardButton(BTN_MISTAKE_WORK, callback_data=MENU_MISTAKE_WORK)],
             [InlineKeyboardButton(BTN_OPEN_QUESTION_LIST, callback_data=MENU_OPEN_QUESTIONS)],
@@ -1047,8 +1057,11 @@ def _open_question_item_keyboard(
     item: OpenQuestion,
     *,
     hide_callback_data: str = HIDE_MESSAGE_CURRENT,
+    cycles_enabled: bool = False,
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
+    if cycles_enabled and item.status == "answered" and item.origin != "learning_cycle":
+        rows.append(cycle_ui.source_button("open", item.id))
     if item.status == "active":
         rows.append(
             [
@@ -1284,8 +1297,10 @@ def _mistake_work_list_keyboard(items) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def _mistake_work_item_keyboard(item_id: str, *, status: str) -> InlineKeyboardMarkup:
+def _mistake_work_item_keyboard(item_id: str, *, status: str, cycles_enabled: bool = False) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
+    if cycles_enabled and status != "deleted":
+        rows.append(cycle_ui.source_button("mistake", item_id))
     if status == "active":
         rows.append(
             [
@@ -1321,8 +1336,10 @@ def _explain_check_list_keyboard(items) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def _explain_check_item_keyboard(item_id: str, *, status: str) -> InlineKeyboardMarkup:
+def _explain_check_item_keyboard(item_id: str, *, status: str, cycles_enabled: bool = False) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
+    if cycles_enabled and status != "deleted":
+        rows.append(cycle_ui.source_button("explain", item_id))
     if status == "active":
         rows.append(
             [
@@ -2555,6 +2572,9 @@ async def _show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         reply_markup=_review_tasks_start_keyboard(tasks) if tasks else None,
     )
 
+    if cycle_ui.enabled(context) and _services(context).learning_cycles.list_cycles():
+        await cycle_ui.show_list(update, context)
+
 
 async def _show_due(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     tasks = _services(context).review_tasks.due_tasks(now=datetime.now(), limit=20)
@@ -2563,6 +2583,8 @@ async def _show_due(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         empty_text="Сейчас нет задач, которые пора повторять.",
         title="Пора повторять",
     )
+    if cycle_ui.enabled(context) and _services(context).learning_cycles.list_cycles(due=True):
+        await cycle_ui.show_list(update, context, due=True)
     if not tasks:
         await _answer_long(update, text)
         return
@@ -3304,7 +3326,7 @@ async def mistake_work_open_callback(update: Update, context: ContextTypes.DEFAU
     await query.edit_message_text(
         format_mistake_work_item(item),
         parse_mode=ParseMode.HTML,
-        reply_markup=_mistake_work_item_keyboard(item.id, status=item.status),
+        reply_markup=_mistake_work_item_keyboard(item.id, status=item.status, cycles_enabled=cycle_ui.enabled(context)),
     )
 
 
@@ -3327,7 +3349,7 @@ async def mistake_work_done_callback(update: Update, context: ContextTypes.DEFAU
     await query.edit_message_text(
         format_mistake_work_item(item),
         parse_mode=ParseMode.HTML,
-        reply_markup=_mistake_work_item_keyboard(item.id, status=item.status),
+        reply_markup=_mistake_work_item_keyboard(item.id, status=item.status, cycles_enabled=cycle_ui.enabled(context)),
     )
 
 
@@ -3369,7 +3391,7 @@ async def menu_open_questions_callback(update: Update, context: ContextTypes.DEF
     await query.edit_message_text(
         format_open_question_list(items, status_title="Открытые вопросы без ответа"),
         parse_mode=ParseMode.HTML,
-        reply_markup=_open_question_list_keyboard(items) if items else _ideas_menu_keyboard(),
+        reply_markup=_open_question_list_keyboard(items) if items else _ideas_menu_keyboard(cycles_enabled=cycle_ui.enabled(context)),
     )
 
 
@@ -3390,7 +3412,7 @@ async def menu_open_questions_answered_callback(update: Update, context: Context
         reply_markup=(
             _open_question_list_keyboard(items, show_answered_link=False)
             if items
-            else _ideas_menu_keyboard()
+            else _ideas_menu_keyboard(cycles_enabled=cycle_ui.enabled(context))
         ),
     )
 
@@ -3468,7 +3490,7 @@ async def explain_check_open_callback(update: Update, context: ContextTypes.DEFA
     await query.edit_message_text(
         format_explain_check_report(item),
         parse_mode=ParseMode.HTML,
-        reply_markup=_explain_check_item_keyboard(item.id, status=item.status),
+        reply_markup=_explain_check_item_keyboard(item.id, status=item.status, cycles_enabled=cycle_ui.enabled(context)),
     )
 
 
@@ -3491,7 +3513,7 @@ async def explain_check_done_callback(update: Update, context: ContextTypes.DEFA
     await query.edit_message_text(
         format_explain_check_report(item),
         parse_mode=ParseMode.HTML,
-        reply_markup=_explain_check_item_keyboard(item.id, status=item.status),
+        reply_markup=_explain_check_item_keyboard(item.id, status=item.status, cycles_enabled=cycle_ui.enabled(context)),
     )
 
 
@@ -4173,6 +4195,15 @@ async def open_question_open_callback(update: Update, context: ContextTypes.DEFA
     if not item:
         await query.answer("Вопрос не найден.", show_alert=True)
         return
+    if item.origin == "learning_cycle":
+        with services.db.session() as conn:
+            linked = conn.execute("SELECT cycle_id FROM learning_cycle_steps WHERE question_id=?", (item.id,)).fetchone()
+        if linked and cycle_ui.enabled(context):
+            await query.answer()
+            await cycle_ui.show_cycle(update, context, linked["cycle_id"])
+        else:
+            await query.edit_message_text("Проработка временно недоступна.")
+        return
     attempt = services.open_questions.latest_attempt(item.id)
     await query.answer()
     if item.status == "active":
@@ -4186,7 +4217,7 @@ async def open_question_open_callback(update: Update, context: ContextTypes.DEFA
     await _send_long_preview(
         query,
         split_message(format_open_question_item(item, attempt)),
-        reply_markup=_open_question_item_keyboard(item),
+        reply_markup=_open_question_item_keyboard(item, cycles_enabled=cycle_ui.enabled(context)),
     )
 
 
@@ -4820,7 +4851,7 @@ async def save_mistake_report_callback(update: Update, context: ContextTypes.DEF
         query,
         format_mistake_work_created(item),
         parse_mode=ParseMode.HTML,
-        reply_markup=_mistake_work_item_keyboard(item.id, status=item.status),
+        reply_markup=_mistake_work_item_keyboard(item.id, status=item.status, cycles_enabled=cycle_ui.enabled(context)),
     )
 
 
@@ -5498,14 +5529,14 @@ async def _process_explanation_check(
         update,
         wait_message,
         chunks[0],
-        reply_markup=_explain_check_item_keyboard(item.id, status=item.status) if last == 0 else None,
+        reply_markup=_explain_check_item_keyboard(item.id, status=item.status, cycles_enabled=cycle_ui.enabled(context)) if last == 0 else None,
     )
     for index in range(1, len(chunks)):
         with contextlib.suppress(Exception):
             await update.message.reply_text(
                 chunks[index],
                 parse_mode=ParseMode.HTML,
-                reply_markup=_explain_check_item_keyboard(item.id, status=item.status)
+                reply_markup=_explain_check_item_keyboard(item.id, status=item.status, cycles_enabled=cycle_ui.enabled(context))
                 if index == last
                 else None,
             )
@@ -5604,6 +5635,14 @@ async def _send_open_question_answer_preview(
         context.user_data["awaiting_open_question_id"] = ""
         await _answer_long(update, "Открытый вопрос уже не найден. Создай новый вопрос.")
         return
+    if item.origin == "learning_cycle":
+        try:
+            if wait_message is not None:
+                await wait_message.edit_text("Голос распознан. Ответ сохранён для проверки.")
+            await cycle_ui.receive_answer(update, context, question_id, answer_text, source)
+        except ValueError as exc:
+            await _answer_long(update, html.escape(str(exc)))
+        return
     if item.status != "active":
         _clear_pending_open_question_answer(context)
         context.user_data["awaiting_open_question_id"] = ""
@@ -5611,7 +5650,7 @@ async def _send_open_question_answer_preview(
         await _answer_long(
             update,
             format_open_question_item(item, attempt),
-            reply_markup=_open_question_item_keyboard(item),
+            reply_markup=_open_question_item_keyboard(item, cycles_enabled=cycle_ui.enabled(context)),
         )
         return
 
@@ -5674,7 +5713,7 @@ async def _check_open_question_answer(
         await anchor_message.reply_text(
             format_open_question_item(item, attempt),
             parse_mode=ParseMode.HTML,
-            reply_markup=_open_question_item_keyboard(item),
+            reply_markup=_open_question_item_keyboard(item, cycles_enabled=cycle_ui.enabled(context)),
         )
         return
 
@@ -5770,6 +5809,7 @@ async def _send_open_question_check_report_chunks(
     hide_callback_data = f"{HIDE_MESSAGE_PREFIX}{group_id}"
     keyboard = _open_question_item_keyboard(
         question,
+        cycles_enabled=cycle_ui.enabled(context),
         hide_callback_data=hide_callback_data,
     )
     sent_messages: list = []
@@ -5793,7 +5833,7 @@ async def _send_open_question_check_report_chunks(
         with contextlib.suppress(Exception):
             last_message = sent_messages[-1] if sent_messages else first_message
             await last_message.edit_reply_markup(
-                reply_markup=_open_question_item_keyboard(question)
+                reply_markup=_open_question_item_keyboard(question, cycles_enabled=cycle_ui.enabled(context))
             )
 
 
@@ -5961,6 +6001,12 @@ async def menu_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     text = update.message.text.strip()
+    target_cycle = context.user_data.get("awaiting_cycle_target")
+    if target_cycle and text not in MENU_BUTTONS:
+        await cycle_ui.receive_target(update, context, target_cycle, text)
+        return
+    context.user_data.pop("awaiting_cycle_target", None)
+
     if context.user_data.get("awaiting_review_topic") and text not in MENU_BUTTONS:
         context.user_data["awaiting_review_topic"] = False
         await _show_review_blocks(update, context)
@@ -6100,32 +6146,38 @@ async def notify_due_reviews(context: ContextTypes.DEFAULT_TYPE) -> None:
     services = _services(context)
     owner_id = _owner_id(context)
     tasks = services.review_tasks.due_for_notification(now=datetime.now(), limit=10)
-    if not tasks:
-        return
-
+    cycles = services.learning_cycles.due_for_notification() if cycle_ui.enabled(context) else []
+    grouped = {}
     for task in tasks:
-        if services.quiz.active_session_for_task(task.id):
-            services.review_tasks.mark_notified(task.id, now=datetime.now())
-            log.info("Skipped due notification for active quiz task_id=%s", task.id)
+        grouped.setdefault(task.topic_id, {"tasks": [], "cycles": []})["tasks"].append(task)
+    for cycle in cycles:
+        grouped.setdefault(cycle["topic_id"], {"tasks": [], "cycles": []})["cycles"].append(cycle)
+    for topic_id, group in grouped.items():
+        group["cycles"] = group["cycles"][:3]
+        if cycle_ui.enabled(context) and services.learning_cycles.topic_has_active_quiz(topic_id):
             continue
-        keyboard = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("Начать тест", callback_data=f"{START_REVIEW_PREFIX}{task.id}")],
-                _postpone_cancel_row(task.id),
-            ]
-        )
+        if any(services.quiz.active_session_for_task(t.id) for t in group["tasks"]):
+            continue
+        rows, lines = [], []
+        for task in group["tasks"]:
+            lines.append(format_due_notification(task))
+            rows += [[InlineKeyboardButton("Начать тест", callback_data=f"{START_REVIEW_PREFIX}{task.id}")],
+                     _postpone_cancel_row(task.id)]
+        for cycle in group["cycles"]:
+            target = html.escape(cycle["plan"]["target"][:160])
+            lines.append(f"Пора проверить самостоятельно: {target}. После тренировки наступил срок нового случая.")
+            rows.append([InlineKeyboardButton("Проверить: " + cycle["plan"]["target"][:40],
+                callback_data=f"lc:step:{cycle['id']}:{cycle['revision']}")])
         try:
-            await context.bot.send_message(
-                chat_id=owner_id,
-                text=format_due_notification(task),
-                reply_markup=keyboard,
-                parse_mode=ParseMode.HTML,
-            )
+            sent = await context.bot.send_message(chat_id=owner_id, text="\n\n".join(lines),
+                reply_markup=InlineKeyboardMarkup(rows), parse_mode=ParseMode.HTML)
         except Exception:
-            log.exception("Failed to send due notification for task_id=%s", task.id)
+            log.exception("Failed to send grouped review notification")
             continue
-        services.review_tasks.mark_notified(task.id, now=datetime.now())
-        log.info("Sent due notification for task_id=%s", task.id)
+        for task in group["tasks"]:
+            services.review_tasks.mark_notified(task.id, now=datetime.now())
+        for cycle in group["cycles"]:
+            services.learning_cycles.mark_notified(cycle["id"], getattr(sent, "message_id", None))
 
 
 async def send_daily_quiz_offer(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -6279,6 +6331,8 @@ def build_application(settings: Settings, services: AppServices) -> Application:
     app = Application.builder().token(settings.telegram_bot_token).build()
     app.bot_data["services"] = services
     app.bot_data["owner_id"] = settings.tg_user_id
+    app.add_handler(CallbackQueryHandler(cycle_ui.clear_target_on_navigation, pattern=r"^(?!lc:)"), group=-1)
+    app.add_handler(CallbackQueryHandler(cycle_ui.callback, pattern=r"^lc:"))
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("topics", topics))

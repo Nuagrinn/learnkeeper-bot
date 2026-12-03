@@ -92,6 +92,8 @@ class Settings:
     open_question_agent_provider: str
     open_question_agent_model: str
     open_question_agent_timeout_seconds: int
+    learning_cycles_enabled: bool = False
+    learning_cycle_verify_delay_hours: int = 48
 
 
 def load_settings(db_path: str | None = None, repo_path: str | None = None) -> Settings:
@@ -370,6 +372,14 @@ def load_settings(db_path: str | None = None, repo_path: str | None = None) -> S
     except ValueError:
         open_question_agent_timeout_seconds = 240
 
+    raw_cycle_delay = os.getenv("LEARNING_CYCLE_VERIFY_DELAY_HOURS") or env_file.get("LEARNING_CYCLE_VERIFY_DELAY_HOURS", "48")
+    try:
+        cycle_delay = int(raw_cycle_delay)
+    except ValueError as exc:
+        raise ValueError("LEARNING_CYCLE_VERIFY_DELAY_HOURS must be an integer") from exc
+    if not 1 <= cycle_delay <= 720:
+        raise ValueError("LEARNING_CYCLE_VERIFY_DELAY_HOURS must be between 1 and 720")
+
     return Settings(
         db_path=resolved_db,
         lk_prep_path=lk_prep_path,
@@ -431,6 +441,8 @@ def load_settings(db_path: str | None = None, repo_path: str | None = None) -> S
         open_question_agent_provider=open_question_agent_provider,
         open_question_agent_model=open_question_agent_model,
         open_question_agent_timeout_seconds=open_question_agent_timeout_seconds,
+        learning_cycles_enabled=_env_bool(os.getenv("LEARNING_CYCLES_ENABLED") or env_file.get("LEARNING_CYCLES_ENABLED", "false")),
+        learning_cycle_verify_delay_hours=cycle_delay,
     )
 
 

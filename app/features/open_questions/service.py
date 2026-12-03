@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import uuid
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -155,6 +156,8 @@ class OpenQuestionService:
         question = self.get_question(question_id)
         if not question:
             raise ValueError(f"Open question not found: {question_id}")
+        if question.origin == "learning_cycle":
+            raise ValueError("Открой этот вопрос через проработку пробела.")
         if question.status != ACTIVE:
             raise ValueError("Open question is already answered or closed")
         clean_answer = answer_text.strip()
@@ -206,8 +209,13 @@ class OpenQuestionService:
             raw_report=result.raw_payload or {},
             created_at=(now or _now()).replace(microsecond=0),
         )
-        self._insert_attempt(attempt)
-        self._mark_answered(question.id, now=attempt.created_at)
+        with self.db.session() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute("SELECT status FROM open_questions WHERE id=?", (question.id,)).fetchone()
+            if not current or current["status"] != ACTIVE:
+                raise ValueError("Open question is already answered or closed")
+            self._insert_attempt(attempt, conn=conn)
+            self._mark_answered(question.id, now=attempt.created_at, conn=conn)
         updated = self.get_question(question.id) or question
         return updated, attempt
 
@@ -242,6 +250,8 @@ class OpenQuestionService:
         question = self.get_question(question_id)
         if not question:
             raise ValueError("Open question not found")
+        if question.origin == "learning_cycle":
+            raise ValueError("Закрой этот вопрос через проработку пробела.")
         now = _now()
         with self.db.session() as conn:
             conn.execute(
@@ -263,7 +273,7 @@ class OpenQuestionService:
                 """
                 SELECT *
                 FROM open_questions
-                WHERE status = ?
+                WHERE status = ? AND origin != 'learning_cycle'
                 ORDER BY created_at DESC
                 LIMIT ?
                 """,
@@ -314,8 +324,8 @@ class OpenQuestionService:
         )
         return question
 
-    def _insert_question(self, question: OpenQuestion) -> None:
-        with self.db.session() as conn:
+    def _insert_question(self, question: OpenQuestion, *, conn=None) -> None:
+        with (nullcontext(conn) if conn is not None else self.db.session()) as conn:
             conn.execute(
                 """
                 INSERT INTO open_questions (
@@ -354,8 +364,8 @@ class OpenQuestionService:
                 ),
             )
 
-    def _insert_attempt(self, attempt: OpenQuestionAttempt) -> None:
-        with self.db.session() as conn:
+    def _insert_attempt(self, attempt: OpenQuestionAttempt, *, conn=None) -> None:
+        with (nullcontext(conn) if conn is not None else self.db.session()) as conn:
             conn.execute(
                 """
                 INSERT INTO open_question_attempts (
@@ -390,9 +400,9 @@ class OpenQuestionService:
                 ),
             )
 
-    def _mark_answered(self, question_id: str, *, now: datetime) -> None:
+    def _mark_answered(self, question_id: str, *, now: datetime, conn=None) -> None:
         stamp = now.isoformat(timespec="seconds")
-        with self.db.session() as conn:
+        with (nullcontext(conn) if conn is not None else self.db.session()) as conn:
             conn.execute(
                 """
                 UPDATE open_questions
