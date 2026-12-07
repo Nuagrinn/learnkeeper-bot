@@ -31,5 +31,5 @@ When assembling fresh feedback context from an old quiz snapshot, the current
 reference exclusion is respected. Previously generated cycle context is not
 rewritten; the rule applies when new context is loaded.
 
-For maps, B02 keeps the compact `review.md` as its assessment source and the
+For maps, B02 keeps the applied `review.md` as its assessment source and the
 complete `internals.md` as an optional reading attachment.
