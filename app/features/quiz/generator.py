@@ -172,12 +172,12 @@ class ClaudeCliQuizGenerator:
         materials: TopicMaterials,
         question_count: int,
     ) -> list[GeneratedQuestion]:
+        materials = replace(materials, files=_select_doc_files(materials.files))
         if not materials.files:
             raise QuizGenerationError(
                 f"Topic {topic.id} has no readable materials for quiz generation"
             )
 
-        materials = replace(materials, files=_select_doc_files(materials.files))
         system_prompt = _build_claude_system_prompt()
         prompt = _build_claude_user_prompt(topic, question_count)
         context = _build_material_context(materials)
@@ -457,6 +457,7 @@ def _select_doc_files(files: list[TopicMaterial]) -> list[TopicMaterial]:
     as a fallback so the topic still produces a quiz instead of failing with no
     readable materials.
     """
+    files = [file for file in files if file.metadata.assessment]
     docs = [file for file in files if not _is_code_file(file.source_path)]
     return docs if docs else files
 

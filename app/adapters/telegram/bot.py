@@ -2841,7 +2841,7 @@ def _material_context(services: AppServices, session: QuizSession) -> list[dict[
         if not rel:
             continue
         material = services.repo.read_material(rel)
-        if material is None:
+        if material is None or not material.metadata.assessment:
             continue
         excerpt = material.content[:3000]
         total_chars += len(excerpt)

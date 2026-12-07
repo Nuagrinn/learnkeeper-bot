@@ -46,6 +46,19 @@ class ClaudeCliQuizGeneratorTest(unittest.TestCase):
             fingerprint="abc",
         )
 
+    def test_reference_only_input_does_not_fall_back_to_reference_or_call_agent(self) -> None:
+        runner = RecordingRunner("{}")
+        generator = ClaudeCliQuizGenerator(oauth_token="test", run_command=runner)
+        for suffix in ("md", "go"):
+            with self.subTest(suffix=suffix):
+                materials = TopicMaterials(self.topic, [TopicMaterial(
+                    source_path=f"reference.{suffix}", content="REFERENCE_BODY",
+                    metadata=MaterialMetadata(assessment=False),
+                )], "fingerprint")
+                with self.assertRaises(QuizGenerationError):
+                    generator.generate(topic=self.topic, materials=materials, question_count=1)
+        self.assertEqual([], runner.calls)
+
     def test_generates_questions_and_strips_paid_api_env(self) -> None:
         payload = {
             "questions": [

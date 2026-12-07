@@ -324,6 +324,8 @@ class QuizService:
         session_type: str,
         task_id: str | None,
     ) -> StartQuizResult:
+        if not materials.files:
+            raise ValueError(f"Topic {topic.title} has no assessment materials")
         self._upsert_topic(topic, now=now)
         log.info(
             "Generating quiz session type=%s task_id=%s topic_id=%s question_count=%s source_files=%s fingerprint=%s",

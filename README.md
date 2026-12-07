@@ -56,6 +56,8 @@ mistake review backlog and a first VPS deployment kit.
   in front of it.
 - Optional `git pull --ff-only` before quiz generation, so VPS can refresh
   `lk-prep` before reading materials.
+- Optional reading references with `lk.assessment: false`: available as Telegram
+  documents, excluded from assessment prompts. See [the material contract](docs/material-assessment.md).
 - VPS deployment files: systemd unit, bootstrap script, deploy script, SQLite
   backup timer and GitHub Actions workflow template.
 - Telegram commands for owner-only `/topics`, `/review_add`, `/topic_add`,

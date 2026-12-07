@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.core.db import Database
 from app.core.repo import RepoPullResult, RepoService
-from app.features.quiz.generator import FakeQuizGenerator
+from app.features.quiz.generator import FakeQuizGenerator, _build_material_context
 from app.features.quiz.service import (
     FINISHED,
     IN_PROGRESS,
@@ -76,6 +76,42 @@ class QuizServiceTest(unittest.TestCase):
         self.assertEqual(["python-gil.md"], result.session.material_snapshot["source_paths"])
         self.assertTrue(result.session.material_fingerprint)
         self.assertEqual(3, len(self.quiz.questions(result.session.id)))
+
+    def test_all_quiz_entry_points_exclude_reading_reference_before_generation(self) -> None:
+        catalog = self.repo_path / "ROOT.md"
+        catalog.write_text(catalog.read_text(encoding="utf-8").replace(
+            "[notes](python-gil.md)", "[notes](python-gil.md), [reference](reference.md)"
+        ), encoding="utf-8")
+        (self.repo_path / "reference.md").write_text(
+            "---\nlk:\n  assessment: false\n  prompt_helper: REFERENCE_GUIDANCE\n---\nREFERENCE_BODY",
+            encoding="utf-8",
+        )
+        captured = []
+        class CaptureGenerator(FakeQuizGenerator):
+            def generate(self, *, topic, materials, question_count):
+                captured.append(_build_material_context(materials))
+                return super().generate(topic=topic, materials=materials, question_count=question_count)
+        self.quiz.generator = CaptureGenerator()
+        starts = (
+            lambda: self.quiz.start_session(self.task.id, question_count=1, now=self.now),
+            lambda: self.quiz.start_instant_topic_session("py1", question_count=1, now=self.now),
+            lambda: self.quiz.start_instant_block_session("Python", question_count=1, now=self.now),
+        )
+        for start in starts:
+            result = start()
+            self.assertEqual(["python-gil.md"], result.session.material_snapshot["source_paths"])
+            self.assertIn("Global interpreter lock notes", captured[-1])
+            self.assertNotIn("REFERENCE_BODY", captured[-1])
+            self.assertNotIn("REFERENCE_GUIDANCE", captured[-1])
+            self.assertNotIn("reference.md", captured[-1])
+        self.assertEqual(3, len(captured))
+
+    def test_scheduled_quiz_with_only_reference_material_is_not_generated(self) -> None:
+        (self.repo_path / "python-gil.md").write_text(
+            "---\nlk:\n  assessment: false\n---\n# Reference", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "no assessment materials"):
+            self.quiz.start_session(self.task.id, question_count=1, now=self.now)
+        self.assertIsNone(self.quiz.active_session_for_task(self.task.id))
 
     def test_start_session_reuses_active_session(self) -> None:
         first = self.quiz.start_session(self.task.id, question_count=3, now=self.now)

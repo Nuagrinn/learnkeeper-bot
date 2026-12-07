@@ -79,6 +79,7 @@ class MaterialMetadata:
     source_refs: list[str] = field(default_factory=list)
     prompt_helper: str = ""
     challenge_helper: str = ""
+    assessment: bool = True
 
     @property
     def has_guidance(self) -> bool:
@@ -290,11 +291,12 @@ class RepoService:
         return None
 
     def get_topic_materials(self, topic: RepoTopic) -> TopicMaterials:
+        """Load assessment sources; reading attachments uses the full catalog paths."""
         files: list[TopicMaterial] = []
         if self.repo_path:
             for rel in topic.source_paths:
                 material = self.read_material(rel)
-                if material:
+                if material and material.metadata.assessment:
                     files.append(material)
         return TopicMaterials(
             topic=topic,
@@ -615,6 +617,7 @@ def _parse_lk_frontmatter(frontmatter: str) -> MaterialMetadata:
     source_refs: list[str] = []
     prompt_helper_lines: list[str] = []
     challenge_helper_lines: list[str] = []
+    assessment = True
     mode = ""
 
     for raw_line in lk_lines:
@@ -636,6 +639,12 @@ def _parse_lk_frontmatter(frontmatter: str) -> MaterialMetadata:
             if _is_lk_key_line(raw_line):
                 mode = ""
 
+        if stripped.startswith("assessment:"):
+            value = _clean_yaml_scalar(stripped.split(":", 1)[1].split("#", 1)[0]).lower()
+            if value not in ("true", "false"):
+                raise ValueError("lk.assessment must be true or false")
+            assessment = value == "true"
+            continue
         if stripped.startswith("source_role:"):
             source_role = _clean_yaml_scalar(stripped.split(":", 1)[1])
             continue
@@ -670,6 +679,7 @@ def _parse_lk_frontmatter(frontmatter: str) -> MaterialMetadata:
         source_refs=[ref for ref in source_refs if ref],
         prompt_helper=prompt_helper,
         challenge_helper=challenge_helper,
+        assessment=assessment,
     )
 
 

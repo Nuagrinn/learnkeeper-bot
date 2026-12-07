@@ -84,7 +84,8 @@ class ReadMaterialCallbackTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.patcher.stop)
 
     async def test_sends_each_document_once_excludes_practice_and_keeps_mime(self):
-        (self.root / 'extra.markdown').write_text('# Дополнение', encoding='utf-8')
+        (self.root / 'extra.markdown').write_text(
+            '---\nlk:\n  assessment: false\n---\n# Дополнение', encoding='utf-8')
         (self.root / 'practice.go').write_text('package main', encoding='utf-8')
         self.topic.source_paths = ['review.md', 'extra.markdown', 'practice.go', 'review.md']
         await bot.read_material_topic_callback(self.update, self.context)

@@ -181,6 +181,43 @@ lk:
         self.assertTrue(material.content.startswith("# Data race"))
         self.assertNotIn("source_role", material.content)
 
+    def test_reading_reference_is_kept_in_catalog_but_excluded_from_assessment(self) -> None:
+        reference = self.repo / "01-data-race" / "reference.md"
+        raw = "\ufeff---\nlk:\n  assessment: false\n---\n# Optional deep dive\nREFERENCE_ONLY"
+        reference.write_bytes(raw.encode("utf-8"))
+        catalog = self.repo / "ROOT.md"
+        catalog.write_text(catalog.read_text(encoding="utf-8").replace(
+            "[review.md](01-data-race/review.md)",
+            "[review.md](01-data-race/review.md), [reference](01-data-race/reference.md)",
+        ), encoding="utf-8")
+
+        repo = RepoService(self.repo)
+        topic = repo.get_topic("cr01")
+        self.assertIn("01-data-race/reference.md", topic.source_paths)
+        self.assertEqual(["01-data-race/review.md"],
+                         [m.source_path for m in repo.get_topic_materials(topic).files])
+        self.assertFalse(repo.read_material("01-data-race/reference.md").metadata.assessment)
+        self.assertEqual(raw.encode("utf-8"), repo.read_material_bytes("01-data-race/reference.md"))
+        self.assertIn("cr01", {t.id for t in repo.list_trainable_topics()})
+
+    def test_reference_only_topic_cannot_be_selected_for_training(self) -> None:
+        (self.repo / "01-data-race" / "review.md").write_text(
+            "---\nlk:\n  assessment: false\n---\n# Reading only", encoding="utf-8")
+        repo = RepoService(self.repo)
+        self.assertEqual([], repo.get_topic_materials(repo.get_topic("cr01")).files)
+        self.assertNotIn("cr01", {t.id for t in repo.list_trainable_topics()})
+        self.assertIsNotNone(repo.read_material_bytes("01-data-race/review.md"))
+
+    def test_invalid_assessment_setting_does_not_silently_enable_training(self) -> None:
+        path = self.repo / "01-data-race" / "review.md"
+        for value in ("", "flase", "disabled"):
+            with self.subTest(value=value):
+                path.write_text(f"---\nlk:\n  assessment: {value}\n---\n# Reference", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "lk.assessment"):
+                    RepoService(self.repo).read_material("01-data-race/review.md")
+        path.write_text("---\nlk:\n  assessment: true # explicit opt-in\n---\n# Review", encoding="utf-8")
+        self.assertTrue(RepoService(self.repo).read_material("01-data-race/review.md").metadata.assessment)
+
     def test_pull_latest_skips_when_not_a_git_repo(self) -> None:
         result = RepoService(self.repo).pull_latest()
 
