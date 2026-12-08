@@ -1483,9 +1483,16 @@ def _mistake_report_keyboard(session_id: str) -> InlineKeyboardMarkup:
                     callback_data=f"{SAVE_MISTAKE_REPORT_PREFIX}{session_id}",
                 )
             ],
+            [InlineKeyboardButton("Повторить разбор", callback_data=f"{MISTAKE_REVIEW_PREFIX}{session_id}")],
             [InlineKeyboardButton("Не сохранять", callback_data=MENU_MISTAKE_WORK)],
         ]
     )
+
+
+def _mistake_review_retry_keyboard(session_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("Повторить разбор", callback_data=f"{MISTAKE_REVIEW_PREFIX}{session_id}")],
+    ])
 
 
 def _quiz_report_keyboard(
@@ -4893,6 +4900,8 @@ async def mistake_review_callback(update: Update, context: ContextTypes.DEFAULT_
         await _safe_query_answer(query, "Ошибок в этом тесте нет.")
         return
 
+    # A failed retry must not leave the previous report available for saving.
+    context.user_data.setdefault("pending_mistake_reports", {}).pop(session.id, None)
     await _safe_query_answer(query, "Запустил разбор")
     await _safe_query_edit(
         query,
@@ -4920,6 +4929,7 @@ async def mistake_review_callback(update: Update, context: ContextTypes.DEFAULT_
                 f"Причина: {html.escape(str(exc), quote=False)}",
             ),
             parse_mode=ParseMode.HTML,
+            reply_markup=_mistake_review_retry_keyboard(session.id),
         )
         return
     except Exception as exc:
@@ -4930,6 +4940,7 @@ async def mistake_review_callback(update: Update, context: ContextTypes.DEFAULT_
             "<b>Не удалось разобрать ошибки</b>\n\n"
             f"Причина: {html.escape(str(exc), quote=False)}",
             parse_mode=ParseMode.HTML,
+            reply_markup=_mistake_review_retry_keyboard(session.id),
         )
         return
     finally:
@@ -4957,10 +4968,12 @@ async def save_mistake_report_callback(update: Update, context: ContextTypes.DEF
     pending = context.user_data.get("pending_mistake_reports", {})
     payload = pending.get(session_id) if isinstance(pending, dict) else None
     if not payload:
-        await _safe_query_answer(
+        await _safe_query_answer(query, "Нужно повторить разбор")
+        await _safe_query_edit(
             query,
-            "Черновик отчета не найден. Запусти разбор ошибок еще раз.",
-            show_alert=True,
+            "Черновик отчёта больше недоступен. "
+            "Нажми «Повторить разбор»: ответы теста сохранены, проходить его заново не нужно.",
+            reply_markup=_mistake_review_retry_keyboard(session_id),
         )
         return
 

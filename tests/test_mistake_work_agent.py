@@ -8,6 +8,7 @@ from app.core.claude_cli import sandbox_cwd
 from app.features.mistake_work.agent import (
     ClaudeCliMistakeReviewAgent,
     FakeMistakeReviewAgent,
+    MistakeReviewAgentError,
     MistakeReviewInput,
 )
 
@@ -123,6 +124,115 @@ class MistakeReviewAgentTest(unittest.TestCase):
         self.assertEqual(60, usage_call["input_tokens"])
         self.assertEqual(40, usage_call["output_tokens"])
         self.assertEqual(0.123456, usage_call["estimated_usd"])
+
+
+def _report_payload():
+    return {
+        "title": "Разбор индексов PostgreSQL",
+        "section": "Базы данных",
+        "priority": "normal",
+        "summary": "Перепутаны ключ индекса и покрывающие колонки.",
+        "diagnosis": "Нужно разделить порядок ключей и хранение дополнительных значений.",
+        "weak_concepts": ["INCLUDE", "index-only scan"],
+        "material_suggestion": {
+            "title": "Покрывающий индекс",
+            "target_section": "Базы данных",
+            "details": "Добавить пример запроса с покрывающим индексом.",
+        },
+        "questions_to_revisit": [{
+            "question_no": 2,
+            "missed_point": "INCLUDE ошибочно принят за часть ключа.",
+            "correct_idea": "Колонки INCLUDE хранятся для покрытия запроса.",
+            "practice_prompt": "Объясни отличие ключа от покрывающих колонок.",
+        }],
+    }
+
+
+def _placeholder_payload():
+    payload = _report_payload()
+    payload.update(title="Oshibki quiz b01", section="Bazovyi Go",
+                   summary="test summary", diagnosis="test diagnosis", weak_concepts=["a", "b", "c"])
+    payload["material_suggestion"]["details"] = "d"
+    payload["questions_to_revisit"][0].update(missed_point="m", correct_idea="c", practice_prompt="p")
+    return payload
+
+
+class MistakeReviewResponseValidationTest(unittest.TestCase):
+    def analyze(self, response, recorder=None):
+        stdout = response if isinstance(response, str) else json.dumps(response, ensure_ascii=False)
+        agent = ClaudeCliMistakeReviewAgent(
+            allow_paid_api=True,
+            run_command=lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=stdout, stderr=""),
+            usage_recorder=recorder,
+        )
+        return agent.analyze(_request())
+
+    def test_prefers_structured_report_over_text_placeholder(self):
+        result = self.analyze({"type": "result", "subtype": "success", "is_error": False,
+                               "result": json.dumps(_placeholder_payload()), "structured_output": _report_payload()})
+        self.assertEqual(_report_payload()["diagnosis"], result.diagnosis)
+
+    def test_accepts_structured_report_without_text_result(self):
+        result = self.analyze({"structured_output": _report_payload()})
+        self.assertEqual(_report_payload()["summary"].rstrip("."), result.summary)
+
+    def test_error_envelope_cannot_become_successful_report(self):
+        for error in ({"is_error": True}, {"subtype": "error_max_turns"}):
+            with self.subTest(error=error), self.assertRaises(MistakeReviewAgentError):
+                self.analyze({**error, "result": json.dumps(_report_payload()), "structured_output": _report_payload()})
+
+    def test_invalid_structured_report_cannot_fall_back_to_result(self):
+        for structured in (None, [], "invalid", {}, _placeholder_payload()):
+            with self.subTest(structured=structured), self.assertRaises(MistakeReviewAgentError):
+                self.analyze({"structured_output": structured, "result": json.dumps(_report_payload())})
+
+    def test_placeholder_is_rejected_and_usage_is_unsuccessful(self):
+        recorder = RecordingUsageRecorder()
+        with self.assertRaises(MistakeReviewAgentError):
+            self.analyze({"result": json.dumps(_placeholder_payload())}, recorder)
+        self.assertEqual(1, len(recorder.calls))
+        self.assertFalse(recorder.calls[0]["success"])
+        self.assertEqual("validate", recorder.calls[0]["metadata"]["stage"])
+
+    def test_missing_and_malformed_fields_are_rejected(self):
+        changes = [
+            {"summary": ""}, {"diagnosis": []}, {"diagnosis": "TODO"},
+            {"weak_concepts": "a, b, c"}, {"weak_concepts": ["a", "b", "c"]},
+            {"priority": "urgent"}, {"priority": []}, {"material_suggestion": {}},
+            {"questions_to_revisit": []}, {"questions_to_revisit": ["question"]},
+        ]
+        for change in changes:
+            payload = _report_payload()
+            payload.update(change)
+            with self.subTest(change=change), self.assertRaises(MistakeReviewAgentError):
+                self.analyze(payload)
+
+    def test_questions_must_refer_to_real_mistakes(self):
+        for number in (9, 0, "2", True):
+            payload = _report_payload()
+            payload["questions_to_revisit"][0]["question_no"] = number
+            with self.subTest(number=number), self.assertRaises(MistakeReviewAgentError):
+                self.analyze(payload)
+        payload = _report_payload()
+        payload["questions_to_revisit"] *= 2
+        with self.assertRaises(MistakeReviewAgentError):
+            self.analyze(payload)
+
+    def test_question_and_suggestion_placeholders_are_rejected(self):
+        for field in ("missed_point", "correct_idea", "practice_prompt"):
+            payload = _report_payload()
+            payload["questions_to_revisit"][0][field] = "x"
+            with self.subTest(field=field), self.assertRaises(MistakeReviewAgentError):
+                self.analyze(payload)
+        payload = _report_payload()
+        payload["material_suggestion"]["details"] = "d"
+        with self.assertRaises(MistakeReviewAgentError):
+            self.analyze(payload)
+
+    def test_invalid_json_raises_agent_error(self):
+        for response in ('not JSON', '{"title":', {"result": '{"title":'}, {"content": [{"text": '{"title":'}]}):
+            with self.subTest(response=response), self.assertRaises(MistakeReviewAgentError):
+                self.analyze(response)
 
 
 if __name__ == "__main__":

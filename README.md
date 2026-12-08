@@ -38,6 +38,10 @@ mistake review backlog and a first VPS deployment kit.
   manually by the user.
 - Mistake review backlog: after a quiz with wrong answers, the bot can ask an
   agent for a full report and save it into SQLite for later manual work.
+  Reports are validated before preview: placeholders, missing explanations and
+  references to questions outside the mistake list are rejected. Claude CLI
+  `structured_output` takes precedence over its text result. Failed or expired
+  previews offer a retry using the saved answers; no new quiz is required.
 - Explain-check (self-explanation / retrieval practice): pick a topic, explain
   it by voice or text without looking at the material, and an agent grades the
   explanation against the topic's material — covered/missing concepts, false
